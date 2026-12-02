@@ -241,6 +241,7 @@ const payload = {
 const dict = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'zh-cn.json'), 'utf8'));
 
 const store = new Map();
+const toggleCalls = [];
 const windowStub = {
   __ModuleLoader__: {
     load: ({ factory }) => { windowStub.__factory = factory; },
@@ -263,7 +264,17 @@ const windowStub = {
     removeItem: (key) => store.delete(key),
   },
   navigator: { clipboard: { writeText: async () => {} }, userAgent: 'node' },
-  fetch: async (url) => {
+  fetch: async (url, options = {}) => {
+    if (String(url).includes('/toggle')) {
+      const input = JSON.parse(options.body ?? '{}');
+      toggleCalls.push(input);
+      const target = payload.skills.find((item) => item.name === input.name);
+      if (target) {
+        target.invocation = { ...target.invocation, modelInvocable: !input.disabled };
+      }
+      const reply = { ok: true, name: input.name, disabled: Boolean(input.disabled), modelInvocable: !input.disabled };
+      return { ok: true, status: 200, json: async () => reply, text: async () => JSON.stringify(reply) };
+    }
     const body = String(url).includes('/zh-cn.json') ? dict : payload;
     return {
       ok: true,
@@ -568,6 +579,31 @@ assert.equal(panel.style.display, 'none', '复位后普通点击应能关闭面�
 btn.dispatch('click');
 await sleep(40);
 assert.equal(panel.style.display, 'flex', '再点应重新打开');
+
+/* ── 技能「禁用」开关 ── */
+const cards = () => byClass('dsh-tp-skill');
+const cardOf = (name) => cards().find((el) => el.textContent.includes(name));
+const disableBtnOf = (name) => inside(cardOf(name), 'dsh-tp-disable')[0];
+assert.equal(byClass('dsh-tp-disable').length, cards().length, '每个技能卡都应有一个开关');
+assert.equal(disableBtnOf('impeccable').textContent, '禁用', '默认应是「禁用」（即可用的意思）');
+
+disableBtnOf('impeccable').dispatch('click');
+await sleep(160);
+assert.deepEqual(toggleCalls[0], { name: 'impeccable', disabled: true }, '应 POST 一个禁用请求');
+assert.equal(payload.skills.find((item) => item.name === 'impeccable').invocation.modelInvocable, false, '假宿主应记住禁用状态');
+assert.equal(disableBtnOf('impeccable').textContent, '已禁用', '点完应变成「已禁用」');
+assert.ok(inside(cardOf('impeccable'), 'dsh-tp-badge').some((el) => el.textContent === '仅手动'), '禁用后应出现「仅手动」标记');
+assert.equal(disableBtnOf('nature-writing').textContent, '禁用', '别的技能不受影响');
+
+disableBtnOf('impeccable').dispatch('click');
+await sleep(160);
+assert.deepEqual(toggleCalls[1], { name: 'impeccable', disabled: false }, '再点一下应请求恢复');
+assert.equal(payload.skills.find((item) => item.name === 'impeccable').invocation.modelInvocable, true, '应恢复为可自动触发');
+assert.equal(disableBtnOf('impeccable').textContent, '禁用', '恢复后按钮文案应回到「禁用」');
+assert.ok(
+  !inside(cardOf('impeccable'), 'dsh-tp-badge').some((el) => el.textContent === '仅手动'),
+  '恢复后不该再有「仅手动」',
+);
 
 console.log('render-sim ok');
 console.log('--- 面板文本（前 900 字）---');

@@ -15,6 +15,7 @@
   const ID = 'dsh-trigger-prompts';
   const LIST_ROUTE = '/plugins/dsh-trigger-prompts/list';
   const DICT_ROUTE = '/plugins/dsh-trigger-prompts/zh-cn.json';
+  const TOGGLE_ROUTE = '/plugins/dsh-trigger-prompts/toggle';
   const LS_PIN = 'dsh-trigger-prompts:pinned';
   const LS_POS = 'dsh-trigger-prompts:pos';
   const LS_ALL = 'dsh-trigger-prompts:showAll';
@@ -501,6 +502,21 @@
           max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         .dsh-tp-catchip:hover { color: inherit; border-style: solid; }
+
+        /* 卡片上的「禁用 / 已禁用」开关 */
+        .dsh-tp-disable {
+          flex: none; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+          font: inherit; font-size: 10.5px; line-height: 1.7; cursor: pointer;
+          color: var(--tp-muted); background: transparent;
+          border: 1px solid var(--tp-line-strong);
+        }
+        .dsh-tp-disable:hover { color: inherit; background: var(--tp-card-2); }
+        .dsh-tp-disable.is-off {
+          color: #b4232a; border-color: color-mix(in srgb, #b4232a 55%, transparent);
+          background: color-mix(in srgb, #b4232a 12%, transparent);
+        }
+        .dsh-tp-disable.is-busy { opacity: 0.55; cursor: progress; }
+        .dsh-tp-disable[disabled] { opacity: 0.45; cursor: not-allowed; }
 
         /* 卡片内展开的分类选择行 */
         .dsh-tp-catpicker {
@@ -1928,6 +1944,47 @@
         return group;
       }
 
+      /** 技能卡上的开关：模型不再自动挑它（改的是该技能 SKILL.md 的 frontmatter）。 */
+      function buildDisableToggle(skill) {
+        const off = Boolean(skill?.invocation && skill.invocation.modelInvocable === false);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dsh-tp-disable' + (off ? ' is-off' : '');
+        btn.textContent = off ? '已禁用' : '禁用';
+        if (typeof skill?.path !== 'string' || skill.path.length === 0) {
+          btn.disabled = true;
+          btn.title = '这个技能没有磁盘文件（运行时注册的），无法开关';
+          return btn;
+        }
+        btn.title = off
+          ? '现在模型不会自动挑它（/名字 仍可手动调用）。点一下恢复'
+          : '点一下让模型不再自动挑这个技能；改的是它的 SKILL.md';
+        btn.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          if (btn.classList.contains('is-busy')) return;
+          btn.classList.add('is-busy');
+          try {
+            const response = await window.fetch(TOGGLE_ROUTE, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: skill.name, disabled: !off }),
+            });
+            const data = await response.json();
+            if (!data || data.ok !== true) throw new Error((data && data.error) || '开关失败');
+            await load(true);
+          } catch (error) {
+            btn.classList.remove('is-busy');
+            btn.textContent = '失败';
+            btn.title = String((error && error.message) || error);
+            setTimeout(() => {
+              btn.textContent = off ? '已禁用' : '禁用';
+              btn.title = off ? '现在模型不会自动挑它（/名字 仍可手动调用）。点一下恢复' : '点一下让模型不再自动挑这个技能；改的是它的 SKILL.md';
+            }, 1800);
+          }
+        });
+        return btn;
+      }
+
       /** 描述里明确说「别单独调用」的内部包（例如 nature-shared）：给它打标记，不硬凑触发说法。 */
       function isInternalPackage(skill) {
         const text = [skill?.description, skill?.whenToUse]
@@ -1956,6 +2013,7 @@
         const zhName = typeof zhSkill === 'string' ? zhSkill : zhSkill?.name;
         if (zhName) head.appendChild(mkSpan('dsh-tp-zhplugin dsh-tp-zhname', zhName));
         head.appendChild(buildCatChip('skills', skill.name));
+        head.appendChild(buildDisableToggle(skill));
 
         const invocation = skill.invocation ?? {};
         if (invocation.modelInvocable === false) {
